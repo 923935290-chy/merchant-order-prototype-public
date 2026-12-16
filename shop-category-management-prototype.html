@@ -814,6 +814,20 @@
       }
     }
 
+    #confirmMask { z-index: 60; }
+    #confirmDesc, #cityImpact, #backendMapField .error, #moveMask .error {
+      white-space: pre-line;
+      overflow-wrap: anywhere;
+      max-height: 140px;
+      overflow: auto;
+    }
+    #cityImpact:not(:empty), .city-coverage {
+      display: block;
+      margin-top: 6px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 18px;
+    }
     .mask {
       position: fixed;
       inset: 0;
@@ -1886,7 +1900,7 @@
             </select>
           </div>
           <div class="field front-only hidden">
-            <label>展示地区</label>
+            <label>展示地区<span class="help" data-tip="按配置地区筛选，实际覆盖取父子地区交集。">?</span></label>
             <select class="select" id="cityRangeFilter" hidden>
               <option>全部</option>
               <option>全国</option>
@@ -1922,7 +1936,7 @@
             <button class="btn primary" id="openCreate" type="button">新增一级类目</button>
           </div>
         </div>
-        <p class="category-rule front-only hidden">一级类目满足展示条件时，即使当前城市没有有效二级入口，仍展示一级 Tab 和商品列表。隐藏二级入口不影响一级类目的商品范围和排序。</p>
+        <p class="category-rule front-only hidden">二级只展示名称。无二级入口时，一级仍可展示，商品和排序不变。</p>
         <div class="table-wrap">
           <table id="frontTable" class="hidden">
             <colgroup>
@@ -3200,6 +3214,7 @@
             </div>
             <div class="backend-map-options" id="cityOptions"></div>
           </div>
+          <div id="cityImpact" aria-live="polite"></div>
           <div class="error">请选择至少一个展示地区</div>
         </div>
         <div class="field compact-field">
@@ -3369,7 +3384,7 @@
             <span class="product-sort-action-label">Excel 操作</span>
             <button class="btn secondary" type="button" id="exportProductSort">导出 Excel</button>
             <button class="btn secondary" type="button" id="openProductSortImport">导入 Excel</button>
-            <input id="productSortFileInput" type="file" accept=".xls,.csv,text/csv,application/vnd.ms-excel" hidden>
+            <input id="productSortFileInput" type="file" accept=".xlsx,.xls" hidden>
           </div>
         </div>
         <div class="product-import-panel hidden" id="productImportPanel">
@@ -3385,7 +3400,7 @@
               <span class="success" id="productImportSuccess">可导入 0 条</span>
               <span class="failed" id="productImportFailed">失败 0 条</span>
             </div>
-            <span class="tips">仅商品排序值可修改，数值越大越靠前；全部校验通过后整批生效</span>
+            <span class="tips">仅修改商品权值，全部通过后生效</span>
           </div>
           <div class="product-import-preview">
             <table>
@@ -3393,8 +3408,8 @@
                 <tr>
                   <th>商品 ID</th>
                   <th>商品名称</th>
-                  <th>原排序值</th>
-                  <th>新排序值</th>
+                  <th>原权值</th>
+                  <th>新权值</th>
                   <th>校验结果</th>
                 </tr>
               </thead>
@@ -3423,7 +3438,7 @@
                 <th>后台类目路径</th>
                 <th>商户</th>
                 <th>售卖价格</th>
-                <th>商品排序值<span class="help tooltip-right" data-tip="数值越大排序越靠前；默认排序值为 100；允许相同排序值，相同时由后端默认排序逻辑兜底；支持 0-9999 的整数。">?</span></th>
+                <th>商品权值<span class="help tooltip-right" data-tip="数值越大排序越靠前；默认排序值为 100；允许相同排序值，相同时由后端默认排序逻辑兜底；支持 0-9999 的整数。">?</span></th>
               </tr>
             </thead>
             <tbody id="productSortRows"></tbody>
@@ -3453,6 +3468,7 @@
     </section>
   </div>
 
+  <script src="vendor/xlsx.full.min.js"></script>
   <script>
     const categoryMenus = Array.from(document.querySelectorAll(".side-category"));
     const frontTable = document.querySelector("#frontTable");
@@ -3771,6 +3787,7 @@
       },
       {
         id: "228930",
+        onShelf: false,
         name: "云线夏季薄款男士牛仔短裤休闲百搭",
         merchantId: "68288",
         merchantName: "冰度贸易",
@@ -4035,6 +4052,7 @@
       },
       {
         id: "310018",
+        onShelf: true, // 已上架但 C 端不展示
         name: "折叠后备箱收纳箱大容量",
         merchantId: "69017",
         merchantName: "舒驾专营",
@@ -4690,6 +4708,7 @@
           <button type="button" aria-label="移除${escapeHtml(cityDisplayName(value))}">×</button>
         </span>
       `).join("");
+      showCityImpact();
       citySearch.placeholder = values.length ? "" : "请选择城市";
     }
 
@@ -4751,17 +4770,7 @@
     }
 
     function hasEffectiveCity(row) {
-      if (rowMode(row) !== "front") return true;
-      let effective = configuredCitySet(row);
-      for (const ancestor of ancestorRows(row)) {
-        const ancestorCities = configuredCitySet(ancestor);
-        if (!effective) {
-          effective = ancestorCities ? new Set(ancestorCities) : null;
-        } else if (ancestorCities) {
-          effective = new Set([...effective].filter(value => ancestorCities.has(value)));
-        }
-      }
-      return !effective || effective.size > 0;
+      return cityCoverage(row)?.size !== 0;
     }
 
     function ensureSelectOption(select, value) {
@@ -4865,7 +4874,7 @@
           <td><span class="log-tag${logTagClass(log.type)}">${escapeHtml(log.type)}</span></td>
           <td>${escapeHtml(log.operator)}</td>
           <td>${escapeHtml(log.object)}</td>
-          <td>${escapeHtml(log.detail)}</td>
+          <td title="${escapeHtml(log.detail)}">${escapeHtml(log.detail)}</td>
           <td><span class="status on">${escapeHtml(log.result)}</span></td>
         </tr>
       `).join("") || `
@@ -4949,12 +4958,10 @@
       return names.filter(name => existingNames.has(name));
     }
 
-    function imageHtmlFor(name, src = "", source = "configured", product = null) {
+    function imageHtmlFor(name, src = "") {
       if (!src) return "-";
-      const sourceLabel = source === "configured" ? "配置图" : "商品图兜底";
-      const sourceDetail = product ? `，来源商品：${product.name}（${product.id}）` : "";
-      const previewTitle = `${name}类目图片（${sourceLabel}${sourceDetail}）`;
-      return `<span class="category-image-cell"><img class="thumb zoomable-image" src="${escapeHtml(src)}" alt="${escapeHtml(name)}类目图片" title="${escapeHtml(previewTitle)}，点击查看大图" role="button" tabindex="0" data-preview-src="${escapeHtml(src)}" data-preview-title="${escapeHtml(previewTitle)}"><span class="image-source">${sourceLabel}</span></span>`;
+      const previewTitle = name + "类目图片";
+      return `<span class="category-image-cell"><img class="thumb zoomable-image" src="${escapeHtml(src)}" alt="${escapeHtml(name)}类目图片" title="${escapeHtml(previewTitle)}，点击查看大图" role="button" tabindex="0" data-preview-src="${escapeHtml(src)}" data-preview-title="${escapeHtml(previewTitle)}"><span class="image-source">配置图</span></span>`;
     }
 
     function productImageSrc(item) {
@@ -4977,12 +4984,17 @@
       const cell = row.children[col("image", "front")];
       if (!cell) return;
       cell.innerHTML = row.dataset.imageSrc
-        ? imageHtmlFor(rowText(row), row.dataset.imageSrc, "configured")
+        ? imageHtmlFor(rowText(row), row.dataset.imageSrc)
         : "-";
     }
 
     function syncEffectiveCategoryImageState(row) {
-      if (rowMode(row) !== "front" || Number(row.dataset.level) !== 1) return;
+      if (rowMode(row) !== "front") return;
+      if (Number(row.dataset.level) !== 1) {
+        delete row.dataset.effectiveImageSource;
+        delete row.dataset.effectiveImageProductId;
+        return;
+      }
       const effectiveImage = effectiveCategoryImage(row);
       row.dataset.effectiveImageSource = effectiveImage?.source || "none";
       row.dataset.effectiveImageProductId = effectiveImage?.product?.id || "";
@@ -5006,7 +5018,7 @@
       return row.querySelector(".status")?.textContent.trim() || "启用";
     }
 
-    function displayStateHtml(row) {
+    function displayStateHtml(row, index = backendIndex()) {
       const ownDisabled = rowStatus(row) === "禁用";
       const parentDisabled = ancestorRows(row).some(parentRow => rowStatus(parentRow) === "禁用");
       if (ownDisabled) {
@@ -5018,7 +5030,12 @@
       if (rowMode(row) === "front" && !hasEffectiveCity(row)) {
         return '<span class="display-state blocked"><span class="display-dot"></span><span class="state-main">不展示</span><span class="state-reason">展示地区无交集</span></span>';
       }
-      if (rowMode(row) === "front" && mappedBackendCategoriesUnavailable(row)) {
+      const ids = rowMode(row) === "front" ? frontBackendMapIds(row) : [];
+      const parent = rowMode(row) === "front" ? ancestorRows(row)[0] : null;
+      if (parent && !fitsParent(index, ids, frontBackendMapIds(parent))) {
+        return '<span class="display-state blocked"><span class="display-dot"></span><span class="state-main">不展示</span><span class="state-reason">超出上级范围</span></span>';
+      }
+      if (rowMode(row) === "front" && !ids.some(id => index.get(id)?.available)) {
         return '<span class="display-state blocked"><span class="display-dot"></span><span class="state-main">不展示</span><span class="state-reason">映射类目不可用</span></span>';
       }
       if (rowMode(row) === "front") {
@@ -5030,15 +5047,41 @@
           return `<span class="display-state blocked"><span class="display-dot"></span><span class="state-main">不展示</span><span class="state-reason">${reason}</span></span>`;
         }
       }
-      if (rowMode(row) === "front" && productSortPool(row).length === 0) {
+      if (parent && !eligibleItems(index, frontBackendMapIds(parent)).length) {
+        return '<span class="display-state blocked"><span class="display-dot"></span><span class="state-main">不展示</span><span class="state-reason">上级无有效商品</span></span>';
+      }
+      if (rowMode(row) === "front" && !eligibleItems(index, ids).length) {
         return '<span class="display-state blocked"><span class="display-dot"></span><span class="state-main">不展示</span><span class="state-reason">无有效商品</span></span>';
       }
       return '<span class="display-state"><span class="display-dot"></span><span class="state-main">展示中</span></span>';
     }
 
     function refreshDisplayStates(table = activeTable()) {
+      const index = backendIndex();
+      if (table === backTable) {
+        const counts = new Map();
+        for (const item of productCatalog) {
+          for (const id of index.get(item.backendCategoryId)?.ids || []) {
+            counts.set(id, (counts.get(id) || 0) + 1);
+          }
+        }
+        tableRows(table).forEach(row => {
+          row.children[col("productCount", "back")].textContent = counts.get(rowKey(row)) || 0;
+        });
+      }
       tableRows(table).forEach(row => {
-        row.children[col("display", rowMode(row))].innerHTML = displayStateHtml(row);
+        row.children[col("display", rowMode(row))].innerHTML = displayStateHtml(row, index);
+        row.querySelector(".city-coverage")?.remove();
+        if (rowMode(row) === "front" && row.dataset.level === "2") {
+          const cell = row.children[col("city", "front")];
+          const coverage = cityLabel(cityCoverage(row));
+          if (coverage !== cityLabel(configuredCitySet(row))) {
+            const note = document.createElement("small");
+            note.className = "city-coverage";
+            note.textContent = "与上级重合：" + coverage;
+            cell.append(note);
+          }
+        }
         syncEffectiveCategoryImageState(row);
         renderCategoryImage(row);
       });
@@ -5053,30 +5096,149 @@
       return tableRows(frontTable).filter(row => frontBackendMapIds(row).includes(backendId));
     }
 
+
+    // 按 ID 预演后台树变更，不改动当前列表。
+    function backendIndex(moving = null, target = null, disabled = null) {
+      const index = new Map();
+      for (const node of tableRows(backTable)) {
+        let path = [...ancestorRows(node), node];
+        if (moving && path.includes(moving)) {
+          path = [...ancestorRows(target), target, ...path.slice(path.indexOf(moving))];
+        }
+        index.set(rowKey(node), {
+          ids: path.map(rowKey),
+          available: path.every(item => item !== disabled && rowStatus(item) === "启用")
+        });
+      }
+      return index;
+    }
+
+    function inScope(index, categoryId, mappings) {
+      const path = index.get(categoryId)?.ids;
+      return !!path && mappings.some(id => path.includes(id));
+    }
+
+    function fitsParent(index, childIds, parentIds) {
+      return childIds.length > 0 && childIds.every(id => inScope(index, id, parentIds));
+    }
+
+    function mappingWarning(rows) {
+      return rows.length ? "请先调整以下二级类目的商品范围\n" + rows.map(rowPathText).join("、") : "";
+    }
+
+    function editMappingWarning() {
+      if (mode !== "front") return "";
+      const ids = selectedBackendMapIds();
+      if (!ids.length) return "请至少选择一个后台类目";
+      const index = backendIndex();
+      if (modalLevel.value === "二级") {
+        const parent = tableRows(frontTable).find(r => r.dataset.level === "1" && rowText(r) === parentSelect.value);
+        return parent && fitsParent(index, ids, frontBackendMapIds(parent)) ? "" : "请选择上级范围内的后台类目";
+      }
+      if (!modalContext.row) return "";
+      return mappingWarning(directChildRows(modalContext.row).filter(r => !fitsParent(index, frontBackendMapIds(r), ids)));
+    }
+
+    function updateMappingWarning() {
+      const message = editMappingWarning();
+      backendMapField.querySelector(".error").textContent = message;
+      backendMapField.classList.toggle("invalid", !!message);
+      return !message;
+    }
+
+    function moveMappingWarning(row, target) {
+      if (!target) return "";
+      if (rowMode(row) === "front") {
+        return fitsParent(backendIndex(), frontBackendMapIds(row), frontBackendMapIds(target))
+          ? "" : "商品范围不符，请换个上级类目";
+      }
+      const before = backendIndex();
+      const after = backendIndex(row, target);
+      return mappingWarning(tableRows(frontTable).filter(child => {
+        if (child.dataset.level !== "2") return false;
+        const ids = frontBackendMapIds(child);
+        const parents = frontBackendMapIds(ancestorRows(child)[0]);
+        return ids.some(id => inScope(before, id, parents) && !inScope(after, id, parents));
+      }));
+    }
+
+    // effective 模拟现有 C 端商品列表返回的展示资格，不额外判断库存、审核等条件。
+    function eligibleItems(index, ids, visibleOnly = true) {
+      return productCatalog.filter(item => item.onShelf && (!visibleOnly || item.effective)
+        && index.get(item.backendCategoryId)?.available && inScope(index, item.backendCategoryId, ids));
+    }
+
+    function comparePools(after) {
+      const before = backendIndex();
+      const changes = [];
+      for (const row of tableRows(frontTable)) {
+        const ids = frontBackendMapIds(row);
+        const prev = new Set(eligibleItems(before, ids).map(i => i.id));
+        const next = new Set(eligibleItems(after, ids).map(i => i.id));
+        const lost = [...prev].filter(id => !next.has(id)).length;
+        const added = [...next].filter(id => !prev.has(id)).length;
+        const availabilityChanged = ids.some(id => before.get(id)?.available !== after.get(id)?.available);
+        const hidden = displayStateHtml(row, before).includes("展示中") && !displayStateHtml(row, after).includes("展示中");
+        if (lost || added || availabilityChanged || hidden) changes.push({row, lost, added, hidden});
+      }
+      return changes;
+    }
+
     function backendStatusImpact(row) {
-      const subtreeRows = [row, ...descendantRows(row)];
-      const mappedFrontRows = [...new Set(subtreeRows.flatMap(frontRowsMappedToBackend))];
+      const changes = comparePools(backendIndex(null, null, row));
       return {
-        descendantCount: subtreeRows.length - 1,
+        descendantCount: descendantRows(row).length,
         productCount: Number(row.children[col("productCount", "back")].textContent.trim()) || 0,
-        mappedFrontRows
+        mappedFrontRows: changes.map(change => change.row),
+        hiddenCount: changes.filter(change => change.hidden).length
       };
+    }
+
+    function cityIntersection(a, b) {
+      if (!a || !b) return a || b;
+      return new Set([...a].filter(id => b.has(id)));
+    }
+
+    function cityLabel(cities) {
+      if (!cities) return "全国";
+      return [...cities].sort().map(cityDisplayName).join("、") || "无";
+    }
+
+    function cityCoverage(row) {
+      return ancestorRows(row).reduce((set, parent) => cityIntersection(set, configuredCitySet(parent)), configuredCitySet(row));
+    }
+
+    function showCityImpact() {
+      const note = document.querySelector("#cityImpact");
+      note.textContent = "";
+      if (mode !== "front") return;
+      const proposed = cityScopeSelect.value === "全国" ? null : new Set(selectedCities());
+      if (modalLevel.value === "二级") {
+        const parent = tableRows(frontTable).find(r => r.dataset.level === "1" && rowText(r) === parentSelect.value);
+        if (parent) note.textContent = "与上级重合的地区：" + cityLabel(cityIntersection(proposed, configuredCitySet(parent)));
+      } else if (modalContext.row) {
+        const changes = [];
+        for (const child of directChildRows(modalContext.row)) {
+          const from = cityLabel(cityCoverage(child));
+          const to = cityLabel(cityIntersection(proposed, configuredCitySet(child)));
+          if (from !== to) changes.push(`${rowText(child)}：${from} → ${to}`);
+        }
+        if (changes.length) note.textContent = `影响 ${changes.length} 个二级类目\n` + changes.join("\n");
+      }
     }
 
     function backendCategoryAvailable(row) {
       return Boolean(row) && rowStatus(row) === "启用" && ancestorRows(row).every(parentRow => rowStatus(parentRow) === "启用");
     }
 
-    function mappedBackendCategoriesUnavailable(row) {
-      const mapIds = frontBackendMapIds(row);
-      return mapIds.length === 0 || mapIds.every(categoryId => !backendCategoryAvailable(backendRowById(categoryId)));
-    }
-
     function hydrateProductBackendCategoryIds() {
       productCatalog.forEach(item => {
         if (item.backendCategoryId && backendRowById(item.backendCategoryId)) return;
         const matchedRow = tableRows(backTable).find(row => rowPathText(row) === item.backendPath);
-        item.backendCategoryId = matchedRow ? rowKey(matchedRow) : "";
+        // 上装、鞋靴保留二级挂载，其他样例优先使用三级。
+        const leaf = matchedRow && directChildRows(matchedRow).find(backendCategoryAvailable);
+        item.backendCategoryId = rowKey(leaf || matchedRow);
+        item.onShelf ??= true;
       });
     }
 
@@ -5086,11 +5248,6 @@
         const backendRow = backendRowById(item.backendCategoryId);
         if (backendRow) item.backendPath = rowPathText(backendRow);
       });
-    }
-
-    function productBackendCategoryAvailable(item) {
-      const backendRow = backendRowById(item.backendCategoryId);
-      return backendCategoryAvailable(backendRow);
     }
 
     function refreshFrontendBackendMappings() {
@@ -5296,7 +5453,7 @@
       if (modeForRow === "front") {
         const maps = selectedBackendMaps();
         const mapIds = selectedBackendMapIds();
-        clearExitedProductSortConfigs(row, mapIds, maps);
+        clearExitedProductSortConfigs(row, mapIds);
         const cityScope = cityScopeSelect.value;
         const cities = selectedCities();
         row.dataset.backendMaps = maps.join("|");
@@ -5591,9 +5748,10 @@
         if (rowBlock(row).includes(item)) return false;
         if (Number(item.dataset.level) !== targetLevel) return false;
         const itemParent = targetLevel === 1 ? "-" : item.children[col("parent", rowMode(item))].textContent.trim();
-        return itemParent === targetParentName && item.children[col("sort", rowMode(item))].textContent.trim() === sortValue;
+        return itemParent === targetParentName && Number(item.children[col("sort", rowMode(item))].textContent.trim()) === Number(sortValue);
       });
-      const blocked = (rowMode(row) === "front" && deepestLevel > maxLevel) || !moveImageDeleteOk || !moveImageOk || levelMismatch || nameConflict || sortConflict || !sortOk;
+      const conflict = moveMappingWarning(row, selectedMoveParentRow());
+      const blocked = !!conflict || (rowMode(row) === "front" && deepestLevel > maxLevel) || !moveImageDeleteOk || !moveImageOk || levelMismatch || nameConflict || sortConflict || !sortOk;
       const sortError = moveSortInput.closest(".field").querySelector(".error");
       if (!sortOk) {
         sortError.textContent = "请输入 0-9999 的整数";
@@ -5602,8 +5760,10 @@
       }
       moveSortInput.closest(".field").classList.toggle("invalid", !sortOk || sortConflict);
       moveImageField.classList.toggle("invalid", !moveImageOk);
-      moveParentSelect.closest(".field").classList.toggle("invalid", (rowMode(row) === "front" && deepestLevel > maxLevel) || !moveImageDeleteOk || levelMismatch || nameConflict);
-      if (nameConflict) {
+      moveParentSelect.closest(".field").classList.toggle("invalid", !!conflict || (rowMode(row) === "front" && deepestLevel > maxLevel) || !moveImageDeleteOk || levelMismatch || nameConflict);
+      if (conflict) {
+        moveParentSelect.closest(".field").querySelector(".error").textContent = conflict;
+      } else if (nameConflict) {
         moveParentSelect.closest(".field").querySelector(".error").textContent = "当前类目名称已与其他类目重复，请先修改名称";
       } else if (levelMismatch) {
         moveParentSelect.closest(".field").querySelector(".error").textContent = "移动前后类目层级必须保持不变";
@@ -5619,8 +5779,10 @@
 
     function moveCategory() {
       const row = moveContext.row;
-      if (!row) return;
+      if (!row || !validateMoveForm()) return;
       const modeForRow = rowMode(row);
+      const oldPath = rowPathText(row);
+      const oldCoverage = modeForRow === "front" ? cityLabel(cityCoverage(row)) : "";
       const oldParent = row.children[col("parent", modeForRow)].textContent.trim();
       const oldLevel = Number(row.dataset.level);
       const oldSort = row.children[col("sort", modeForRow)].textContent.trim();
@@ -5678,7 +5840,10 @@
       if (modeForRow === "back") {
         refreshFrontendBackendMappings();
         refreshProductBackendPaths();
+        const index = backendIndex();
+        tableRows(frontTable).forEach(front => clearExitedProductSortConfigs(front, frontBackendMapIds(front), index));
         publishBackendCategorySnapshot();
+        refreshDisplayStates(backTable);
         refreshDisplayStates(frontTable);
       }
       if (modeForRow === "front") {
@@ -5689,9 +5854,9 @@
       refreshCurrentPage(pageForRow(row));
       highlightRows(block.filter(item => !item.classList.contains("paged-out")));
       const relationImpact = modeForRow === "front"
-        ? "，展示地区与展示状态已重算，商品排序按展示类目 ID 保留"
+        ? `，覆盖地区：${oldCoverage} → ${cityLabel(cityCoverage(row))}，下级 ${block.length - 1} 个，下次请求生效，保留排序`
         : `，受影响子类目 ${block.length - 1} 个`;
-      appendOperationLog("移动", rowLogObject(row), `${modeForRow === "front" ? "移动展示类目" : "同层级移动后台类目"}：上级由${oldParent}调整为${targetParentName}，层级${modeForRow === "front" ? `由${levelLabel(oldLevel)}调整为${levelLabel(targetLevel)}` : `保持${levelLabel(oldLevel)}不变`}，排序值由${oldSort}调整为${moveSortInput.value.trim()}${imageChangeText}${relationImpact}`);
+      appendOperationLog("移动", rowLogObject(row), `${oldPath} → ${rowPathText(row)}。${modeForRow === "front" ? "移动展示类目" : "同层级移动后台类目"}：上级由${oldParent}调整为${targetParentName}，层级${modeForRow === "front" ? `由${levelLabel(oldLevel)}调整为${levelLabel(targetLevel)}` : `保持${levelLabel(oldLevel)}不变`}，排序值由${oldSort}调整为${moveSortInput.value.trim()}${imageChangeText}${relationImpact}`);
       showToast(modeForRow === "front"
         ? "类目移动成功，C 端已按最新结构生效"
         : "类目移动成功，后台类目路径及展示类目映射已更新");
@@ -5915,7 +6080,7 @@
       modalMask.classList.add("show");
     }
 
-    function openConfirm(action, row, actionLabel = "") {
+    function openConfirm(action, row, actionLabel = "", fromEdit = false) {
       if (action === "move-image-delete") {
         pendingAction = { action };
         confirmTitle.textContent = "确认删除图片";
@@ -5936,6 +6101,11 @@
       }
       const name = cleanCategoryName(row);
       const level = row.children[2].textContent.trim();
+      if (!fromEdit && action === "status" && actionLabel === "启用" && rowMode(row) === "front" && row.dataset.level === "2"
+          && moveMappingWarning(row, ancestorRows(row)[0])) {
+        showToast("请先调整商品范围");
+        return;
+      }
       const hasChildren = !!row.querySelector(".twisty");
       const productCount = mode === "back" ? Number(row.children[col("productCount", "back")].textContent.trim()) : 0;
       const mappedFrontRows = mode === "back" ? frontRowsMappedToBackend(row) : [];
@@ -5956,19 +6126,26 @@
         confirmAction.textContent = "确认删除";
       } else if (mode === "back" && action === "status" && actionLabel === "禁用") {
         const impact = backendStatusImpact(row);
-        confirmDesc.textContent = `禁用后，当前后台类目及 ${impact.descendantCount} 个后台子类目不可用于新建、复制或修改商品类目；${impact.productCount} 个关联商品不自动下架，但暂时退出相关展示类目商品池；保留 ${impact.mappedFrontRows.length} 个展示类目映射及原商品排序。`;
+
+        confirmDesc.textContent = [
+          `将隐藏 ${impact.hiddenCount} 个类目，商品不下架。`,
+          `下级 ${impact.descendantCount} 个 · 关联商品 ${impact.productCount} 件 · 影响展示类目 ${impact.mappedFrontRows.length} 个`,
+          impact.mappedFrontRows.map(rowText).join("、"),
+          "下级不可选，映射和排序保留。"
+        ].filter(Boolean).join("\n");
+
         confirmAction.textContent = "确认禁用";
       } else if (mode === "back" && action === "status" && actionLabel === "启用") {
-        confirmDesc.textContent = "启用后，后台子类目按自身配置状态恢复；符合条件的商品重新进入相关展示类目商品池，并恢复原商品排序。";
+        confirmDesc.textContent = "下级按原状态恢复，商品保留原排序。";
         confirmAction.textContent = "确认启用";
       } else if (level === "一级" && actionLabel === "禁用") {
         confirmDesc.textContent = mode === "front"
-          ? "禁用一级类目后，其下二级类目不会在C 端展示。"
+          ? "下级入口将一起隐藏。"
           : "禁用一级类目后，其下子类目在新增商品选择中均不生效。";
         confirmAction.textContent = "确认禁用";
       } else if (level === "二级" && actionLabel === "禁用") {
         confirmDesc.textContent = mode === "front"
-          ? "禁用二级类目后，该二级入口不会在C 端展示。"
+          ? "仅隐藏该入口，一级商品不变。"
           : "禁用二级类目后，其下子类目在新增商品选择中均不生效。";
         confirmAction.textContent = "确认禁用";
       } else {
@@ -5984,29 +6161,16 @@
       renderSortRows();
     }
 
-    function productMatchesBackend(item, backendMapIds, backendMaps = []) {
-      const backendRow = backendRowById(item.backendCategoryId);
-      if (backendRow && backendMapIds.length) {
-        const productCategoryIds = new Set([rowKey(backendRow), ...ancestorRows(backendRow).map(rowKey)]);
-        return backendMapIds.some(categoryId => productCategoryIds.has(categoryId));
-      }
-      if (!backendMaps.length) return false;
-      return backendMaps.some(path => item.backendPath === path || item.backendPath.startsWith(`${path} / `));
-    }
 
-    function clearExitedProductSortConfigs(row, nextBackendMapIds, nextBackendMaps) {
-      const scopeKey = rowKey(row);
-      productCatalog.forEach(item => {
-        if (!Number.isInteger(item.weights?.[scopeKey])) return;
-        if (productMatchesBackend(item, nextBackendMapIds, nextBackendMaps)) return;
-        delete item.weights[scopeKey];
-      });
+    function clearExitedProductSortConfigs(row, nextIds, index = backendIndex()) {
+      const key = rowKey(row);
+      for (const item of productCatalog) {
+        if (item.weights && !inScope(index, item.backendCategoryId, nextIds)) delete item.weights[key];
+      }
     }
 
     function productSortPool(row) {
-      const backendMaps = (row.dataset.backendMaps || "").split("|").filter(Boolean);
-      const backendMapIds = frontBackendMapIds(row);
-      return productCatalog.filter(item => item.effective && productBackendCategoryAvailable(item) && productMatchesBackend(item, backendMapIds, backendMaps));
+      return eligibleItems(backendIndex(), frontBackendMapIds(row), false);
     }
 
     function productSortWeight(item, row = productSortContext.row) {
@@ -6028,7 +6192,7 @@
       const keyword = productSortKeyword.value.trim();
       const filtered = sortedProductItems(pool).filter(item => {
         const keywordMatch = !keyword || item.id.includes(keyword) || item.name.includes(keyword);
-        return item.effective && keywordMatch;
+        return keywordMatch;
       });
       productSortRows.innerHTML = filtered.length ? filtered.map(item => {
         return `
@@ -6038,7 +6202,7 @@
             <td>${escapeHtml(item.backendPath)}</td>
             <td>${escapeHtml(item.merchantId)} / ${escapeHtml(item.merchantName)}</td>
             <td>${escapeHtml(item.price)}</td>
-            <td><input class="weight-input" type="number" min="0" max="9999" step="1" required value="${productSortWeight(item)}"></td>
+            <td><input class="weight-input" type="number" min="0" max="9999" step="1" required value="${escapeHtml(String(productSortContext.drafts.get(item.id) ?? productSortWeight(item)))}"></td>
           </tr>
         `;
       }).join("") : '<tr><td colspan="6" style="text-align:center; color: var(--muted); padding: 28px;">暂无符合条件的商品</td></tr>';
@@ -6046,7 +6210,7 @@
 
     function openProductSortModal(row) {
       if (!row || rowMode(row) !== "front") return;
-      productSortContext = { row, pool: productSortPool(row) };
+      productSortContext = { row, pool: productSortPool(row), drafts: new Map() };
       productSortTitle.textContent = `展示类目商品排序「${rowText(row)}」`;
       productSortCategory.textContent = rowPathText(row);
       productSortKeyword.value = "";
@@ -6055,40 +6219,63 @@
       productSortMask.classList.add("show");
     }
 
-    function saveProductSortConfig() {
-      const changedRows = Array.from(productSortRows.querySelectorAll("tr[data-product-id]"));
-      const pendingUpdates = [];
-      let changedCount = 0;
-      for (const row of changedRows) {
-        const item = productCatalog.find(product => product.id === row.dataset.productId);
-        if (!item) continue;
-        const input = row.querySelector(".weight-input");
-        const rawValue = input.value.trim();
-        if (!/^\d{1,4}$/.test(rawValue)) {
-          input.focus();
-          showToast("商品排序值必填，需为 0-9999 的整数");
-          return false;
-        }
-        const weight = Number(rawValue);
-        if (productSortWeight(item) !== weight) changedCount += 1;
-        pendingUpdates.push({ item, weight });
+
+    function collectDrafts() {
+      const {drafts, pool} = productSortContext;
+      if (!drafts) return;
+      const saved = new Map(pool.map(item => [item.id, productSortWeight(item)]));
+      for (const tr of productSortRows.querySelectorAll("tr[data-product-id]")) {
+        const id = tr.dataset.productId;
+        const raw = tr.querySelector(".weight-input").value.trim();
+        if (/^\d{1,4}$/.test(raw) && Number(raw) === saved.get(id)) drafts.delete(id);
+        else drafts.set(id, raw);
       }
-      const row = productSortContext.row;
-      if (changedCount === 0) {
-        showToast("未修改商品排序值，无需保存");
+    }
+
+    function closeProductEditor() {
+      collectDrafts();
+      if (productSortContext.drafts.size && !window.confirm("放弃未保存的修改？")) return;
+      resetProductSortImport();
+      productSortMask.classList.remove("show");
+    }
+
+    function saveProductSortConfig() {
+      collectDrafts();
+      const {row, drafts} = productSortContext;
+      if (!drafts.size) {
+        showToast("权值未变，无需保存");
         return false;
       }
-      pendingUpdates.forEach(({ item, weight }) => {
+      const current = new Map(productSortPool(row).map(item => [item.id, item]));
+      for (const [id, raw] of drafts) {
+        if (!current.has(id)) {
+          showToast(`商品 ${id} 已变化，请重新打开`);
+          return false;
+        }
+        if (!/^\d{1,4}$/.test(raw)) {
+          productSortKeyword.value = id;
+          renderProductSortRows();
+          Array.from(productSortRows.rows).find(tr => tr.dataset.productId === id)?.querySelector("input")?.focus();
+          showToast("权值须为 0–9999 的整数");
+          return false;
+        }
+      }
+      for (const [id, raw] of drafts) {
+        const item = current.get(id);
         item.weights ||= {};
-        item.weights[rowKey(productSortContext.row)] = weight;
-      });
-      syncEffectiveCategoryImageState(row);
-      appendOperationLog("排序", rowLogObject(row), `配置展示类目商品排序，变更商品 ${changedCount} 个`);
-      showToast("商品排序已保存，C 端下一次请求按最新排序值生效");
+        item.weights[rowKey(row)] = Number(raw);
+      }
+      appendOperationLog("排序", rowLogObject(row), `更新 ${drafts.size} 件商品权值`);
+      drafts.clear();
+      resetProductSortImport();
+      showToast("商品排序已保存");
       return true;
     }
 
+    let importRequest = 0;
+
     function resetProductSortImport() {
+      importRequest++;
       productImportChanges = [];
       productSortFileInput.value = "";
       productImportPanel.classList.add("hidden");
@@ -6104,83 +6291,36 @@
       productSortFileInput.click();
     }
 
+
     function productSortExportRows() {
-      return sortedProductItems(productSortContext.pool || []).filter(item => item.effective);
+      return sortedProductItems(productSortPool(productSortContext.row));
     }
 
     function exportProductSortExcel() {
       const items = productSortExportRows();
-      const categoryPath = productSortCategory.textContent.trim() || "展示类目";
-      const rows = items.map(item => `
-        <tr>
-          <td>${escapeHtml(excelSafeText(item.id))}</td>
-          <td>${escapeHtml(excelSafeText(item.name))}</td>
-          <td>${escapeHtml(excelSafeText(item.backendPath))}</td>
-          <td>${escapeHtml(excelSafeText(item.merchantId))}</td>
-          <td>${escapeHtml(excelSafeText(item.merchantName))}</td>
-          <td>${escapeHtml(excelSafeText(item.price))}</td>
-          <td>${productSortWeight(item)}</td>
-        </tr>
-      `).join("");
-      const content = `<!doctype html><html><head><meta charset="utf-8"></head><body><table><thead><tr><th>商品 ID</th><th>商品名称</th><th>后台类目路径</th><th>商户 ID</th><th>商户名称</th><th>售卖价格</th><th>商品排序值</th></tr></thead><tbody>${rows}</tbody></table></body></html>`;
-      const blob = new Blob([content], { type: "application/vnd.ms-excel;charset=utf-8" });
-      const link = document.createElement("a");
-      const safeName = categoryPath.replace(/[\\/:*?"<>|\s]+/g, "_");
-      link.href = URL.createObjectURL(blob);
-      link.download = `${safeName}_商品排序.xls`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(link.href), 0);
-      appendOperationLog("导出", rowLogObject(productSortContext.row), `导出商品排序 Excel，共 ${items.length} 个上架商品`);
-      showToast(`已导出 ${items.length} 个商品的排序 Excel`);
+      const header = ["商品 ID", "商品名称", "后台类目路径", "商户 ID", "商户名称", "售卖价格", "商品权值"];
+      const rows = items.map(i => [i.id, i.name, i.backendPath, i.merchantId, i.merchantName, i.price, productSortWeight(i)]);
+      const book = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([header, ...rows]), "商品排序");
+      const scope = [["展示类目 ID", rowKey(productSortContext.row)]];
+      XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(scope), "类目信息");
+      const name = productSortCategory.textContent.replace(/[\\/:*?"<>|\s]+/g, "_");
+      XLSX.writeFile(book, `${name}_商品排序.xlsx`);
+      appendOperationLog("导出", rowLogObject(productSortContext.row), `导出商品排序 ${items.length} 件`);
     }
 
-    function parseDelimitedLine(line, separator) {
-      const values = [];
-      let value = "";
-      let quoted = false;
-      for (let index = 0; index < line.length; index += 1) {
-        const char = line[index];
-        if (char === '"') {
-          if (quoted && line[index + 1] === '"') {
-            value += '"';
-            index += 1;
-          } else {
-            quoted = !quoted;
-          }
-        } else if (char === separator && !quoted) {
-          values.push(value.trim());
-          value = "";
-        } else {
-          value += char;
-        }
-      }
-      values.push(value.trim());
-      return values;
-    }
-
-    function parseProductSortFile(text) {
-      const normalized = text.replace(/^\uFEFF/, "").trim();
-      if (!normalized) return [];
-      if (/<table[\s>]/i.test(normalized)) {
-        const doc = new DOMParser().parseFromString(normalized, "text/html");
-        return Array.from(doc.querySelectorAll("table tr")).map(row =>
-          Array.from(row.querySelectorAll("th,td")).map(cell => cell.textContent.trim())
-        ).filter(row => row.length);
-      }
-      const lines = normalized.split(/\r?\n/).filter(Boolean);
-      const separator = lines[0]?.includes("\t") ? "\t" : ",";
-      return lines.map(line => parseDelimitedLine(line, separator));
+    function importError(error) {
+      return [{ id: "-", name: "-", oldWeight: "-", newWeight: "-", error }];
     }
 
     function validateProductSortImport(matrix) {
-      if (matrix.length < 2) return [];
-      const headers = matrix[0].map(value => value.replace(/\s+/g, ""));
+      if (matrix.length < 2) return importError("文件为空");
+      const headers = matrix[0].map(value => String(value).replace(/\s+/g, "").replace(/^商品排序值$/, "商品权值"));
       const idIndex = headers.indexOf("商品ID");
       const nameIndex = headers.indexOf("商品名称");
-      const weightIndex = headers.indexOf("商品排序值");
-      if (idIndex < 0 || weightIndex < 0) return [{ id: "-", name: "-", oldWeight: "-", newWeight: "-", error: "缺少商品 ID 或商品排序值列" }];
+      const weightIndex = headers.indexOf("商品权值");
+      if (idIndex < 0 || weightIndex < 0) return importError("缺少商品 ID 或商品权值");
+      if (headers.lastIndexOf("商品ID") !== idIndex || headers.lastIndexOf("商品权值") !== weightIndex) return importError("关键列重复");
       const pool = new Map(productSortExportRows().map(item => [item.id, item]));
       const seen = new Set();
       return matrix.slice(1).filter(row => row.some(value => String(value).trim())).map(row => {
@@ -6191,7 +6331,7 @@
         if (!id) error = "商品 ID 不能为空";
         else if (seen.has(id)) error = "商品 ID 重复";
         else if (!item) error = "商品不存在或不属于当前类目";
-        else if (!/^\d{1,4}$/.test(rawWeight)) error = "商品排序值需为 0-9999 的整数且不可为空";
+        else if (!/^\d{1,4}$/.test(rawWeight)) error = "权值须为 0–9999 的整数";
         seen.add(id);
         return {
           id: id || "-",
@@ -6212,7 +6352,7 @@
       productImportFile.textContent = fileName;
       productImportSuccess.textContent = `可导入 ${success} 条`;
       productImportFailed.textContent = `失败 ${failed} 条`;
-      productImportRows.innerHTML = changes.length ? changes.slice(0, 20).map(change => `
+      productImportRows.innerHTML = changes.length ? changes.map(change => `
         <tr>
           <td>${escapeHtml(change.id)}</td>
           <td>${escapeHtml(change.name)}</td>
@@ -6224,40 +6364,60 @@
       confirmProductSortImport.disabled = !changes.length || failed > 0;
     }
 
+
     async function loadProductSortFile(file) {
       if (!file) return;
-      if (file.size > 5 * 1024 * 1024) {
-        productImportChanges = [{ id: "-", name: "-", oldWeight: "-", newWeight: "-", error: "文件不能超过 5 MB" }];
+      resetProductSortImport();
+      const token = importRequest;
+      const fail = message => {
+        productImportChanges = importError(message);
         renderProductSortImport(file.name, productImportChanges);
-        return;
-      }
+      };
+      if (file.size > 5 * 1024 * 1024) return fail("文件不能超过 5 MB");
+      if (!/\.xlsx?$/i.test(file.name)) return fail("请上传 Excel 文件");
       try {
-        const matrix = parseProductSortFile(await file.text());
+        const data = await file.arrayBuffer();
+        if (token !== importRequest) return;
+        const book = XLSX.read(data, {type: "array"});
+        const meta = book.Sheets["类目信息"];
+        const target = productSortContext.row;
+        if (meta && meta.B1?.v !== rowKey(target)) return fail("请上传当前类目的文件");
+        if (!meta && !window.confirm(`旧模板，确认导入「${rowPathText(target)}」？`)) return;
+        const sheet = book.Sheets[book.SheetNames[0]];
+        const matrix = XLSX.utils.sheet_to_json(sheet, {header: 1, defval: "", blankrows: false});
         productImportChanges = validateProductSortImport(matrix);
         renderProductSortImport(file.name, productImportChanges);
-      } catch (error) {
-        productImportChanges = [{ id: "-", name: "-", oldWeight: "-", newWeight: "-", error: "文件解析失败，请使用本页面导出的 Excel" }];
-        renderProductSortImport(file.name, productImportChanges);
+      } catch {
+        if (token === importRequest) fail("文件无法解析，请重新导出");
       }
     }
 
     function applyProductSortImport() {
       if (!productImportChanges.length || productImportChanges.some(change => change.error)) return;
-      const changedCount = productImportChanges.filter(change => productSortWeight(change.item) !== change.weight).length;
-      if (changedCount === 0) {
+      collectDrafts();
+      const {row, drafts} = productSortContext;
+      const pool = new Map(productSortPool(row).map(item => [item.id, item]));
+      if (productImportChanges.some(c => pool.get(c.id) !== c.item || productSortWeight(c.item) !== c.oldWeight)) {
         resetProductSortImport();
-        showToast("导入文件中的商品排序值均未变化，无需导入");
+        showToast("商品已变化，请重新导入");
         return;
       }
-      productImportChanges.forEach(change => {
+      const changed = productImportChanges.filter(c => c.oldWeight !== c.weight);
+      if (!changed.length) {
+        showToast("权值未变，无需导入");
+        return;
+      }
+      const overlap = productImportChanges.filter(c => drafts.has(c.id)).length;
+      if (overlap && !window.confirm(`将覆盖 ${overlap} 件商品的修改，继续？`)) return;
+      for (const change of changed) {
         change.item.weights ||= {};
-        change.item.weights[rowKey(productSortContext.row)] = change.weight;
-      });
-      syncEffectiveCategoryImageState(productSortContext.row);
-      appendOperationLog("导入", rowLogObject(productSortContext.row), `导入商品排序 Excel，更新商品 ${changedCount} 个`);
+        change.item.weights[rowKey(row)] = change.weight;
+      }
+      productImportChanges.forEach(c => drafts.delete(c.id));
+      appendOperationLog("导入", rowLogObject(row), `导入商品权值，更新 ${changed.length} 件`);
       renderProductSortRows();
       resetProductSortImport();
-      showToast(`导入成功，已更新 ${changedCount} 个商品排序值`);
+      showToast(`已更新 ${changed.length} 件商品`);
     }
 
     function renderSortRows() {
@@ -6308,7 +6468,7 @@
 
     function categoryExportValues(row) {
       const targetMode = rowMode(row);
-      const path = rowPathText(row).split(" / ");
+      const path = [...ancestorRows(row), row].map(rowText);
       const commonTail = [
         rowKey(row),
         row.children[2].textContent.trim(),
@@ -6416,7 +6576,7 @@
       const imageOk = mode !== "front"
         || modalLevel.value !== "一级"
         || (createType === "single" && uploadBox.classList.contains("has-image"));
-      const backendMapOk = mode !== "front" || selectedBackendMaps().length > 0;
+      const backendMapOk = mode !== "front" || updateMappingWarning();
       const cityOk = mode !== "front" || cityScopeSelect.value === "全国" || selectedCities().length > 0;
       const nameError = modalName.closest(".field").querySelector(".error");
       const batchError = batchNames.closest(".field").querySelector(".error");
@@ -6626,13 +6786,16 @@
     document.querySelector("#cancelModal").addEventListener("click", () => modalMask.classList.remove("show"));
     document.querySelector("#closeMove").addEventListener("click", () => moveMask.classList.remove("show"));
     document.querySelector("#cancelMove").addEventListener("click", () => moveMask.classList.remove("show"));
-    document.querySelector("#closeProductSort").addEventListener("click", () => productSortMask.classList.remove("show"));
-    document.querySelector("#cancelProductSort").addEventListener("click", () => productSortMask.classList.remove("show"));
+    document.querySelector("#closeProductSort").addEventListener("click", closeProductEditor);
+    document.querySelector("#cancelProductSort").addEventListener("click", closeProductEditor);
     document.querySelector("#saveProductSort").addEventListener("click", () => {
       if (!saveProductSortConfig()) return;
       productSortMask.classList.remove("show");
     });
-    document.querySelector("#applyProductSortQuery").addEventListener("click", renderProductSortRows);
+    document.querySelector("#applyProductSortQuery").addEventListener("click", () => {
+      collectDrafts();
+      renderProductSortRows();
+    });
     document.querySelector("#exportProductSort").addEventListener("click", exportProductSortExcel);
     document.querySelector("#openProductSortImport").addEventListener("click", chooseProductSortFile);
     document.querySelector("#reselectProductSortFile").addEventListener("click", chooseProductSortFile);
@@ -6661,22 +6824,50 @@
     });
     moveSortInput.addEventListener("input", clearMoveErrors);
     document.querySelector("#saveMove").addEventListener("click", () => {
+
       if (!validateMoveForm()) return;
+      if (rowMode(moveContext.row) === "back") {
+        const changes = comparePools(backendIndex(moveContext.row, selectedMoveParentRow()));
+        const summary = changes.map(c => `${rowPathText(c.row)}：新增 ${c.added}，移出 ${c.lost}${c.hidden ? "，将隐藏" : ""}`);
+        if (changes.length && !window.confirm("确认移动？\n" + summary.join("\n"))) return;
+      }
       moveMask.classList.remove("show");
       moveCategory();
     });
-    document.querySelector("#saveCategory").addEventListener("click", () => {
+    function editSnapshot(row) {
+      const front = rowMode(row) === "front";
+      return {
+        名称: rowText(row),
+        排序: row.children[col("sort", rowMode(row))].textContent.trim(),
+        状态: rowStatus(row),
+        映射: front ? frontBackendMapIds(row).join("、") : "",
+        地区: front ? cityLabel(configuredCitySet(row)) : "",
+        图片: row.dataset.imageSrc || ""
+      };
+    }
+
+    function saveCategory(confirmed = false) {
       if (!validateForm()) return;
+      const row = modalContext.row;
+      const statusChanged = formType === "edit" && statusSelect.value !== rowStatus(row);
+      if (statusChanged && !confirmed) {
+        openConfirm("status", row, statusSelect.value, true);
+        if (pendingAction) pendingAction.action = "edit-status";
+        return;
+      }
       modalMask.classList.remove("show");
       if (formType === "edit") {
-        const row = modalContext.row;
-        const oldName = row ? cleanCategoryName(row) : "";
-        const detail = mode === "front"
-          ? `修改展示类目名称、映射后台类目、展示地区、类目图片、排序值或状态；名称由${oldName}调整为${modalName.value.trim()}，保存后状态为${statusSelect.value}`
-          : `修改后台类目名称、排序值或状态；名称由${oldName}调整为${modalName.value.trim()}，保存后状态为${statusSelect.value}`;
+        const before = editSnapshot(row);
+        const impact = statusChanged && mode === "back" && statusSelect.value === "禁用" ? backendStatusImpact(row) : null;
         updateEditedCategory();
-        appendOperationLog("编辑", row ? rowLogObject(row) : modalName.value.trim(), detail);
-        showToast("类目修改成功，已按排序值更新展示位置");
+        const after = editSnapshot(row);
+        const changes = Object.keys(after).filter(key => before[key] !== after[key]).map(key => {
+          if (key === "图片") return before[key] ? "图片已替换" : "已上传图片";
+          return key + "：" + before[key] + " → " + after[key];
+        });
+        if (impact) changes.push("影响 " + impact.mappedFrontRows.length + " 个展示类目，隐藏 " + impact.hiddenCount + " 个");
+        if (changes.length) appendOperationLog(statusChanged ? after.状态 : "编辑", rowLogObject(row), changes.join("；"));
+        showToast("类目已更新");
       } else if (createType === "batch") {
         const names = batchNames.value.split(/\n/).map(item => item.trim()).filter(Boolean);
         const count = names.length;
@@ -6692,7 +6883,8 @@
         appendOperationLog("新增", rowLogObject(createdRows[0]), `在${parentName}下新增${mode === "front" ? "展示" : "后台"}${level}类目，状态为${statusSelect.value}`);
         showToast("类目新增成功");
       }
-    });
+    }
+    document.querySelector("#saveCategory").addEventListener("click", () => saveCategory());
     uploadBox.addEventListener("click", () => {
       if (uploadBox.classList.contains("has-preview") && imageObjectUrl) {
         openImagePreview(imageObjectUrl, `${modalName.value.trim() || "当前类目"}类目图片`);
@@ -6764,6 +6956,7 @@
         event.target.disabled = true;
       }
       renderSelectedMapSummary();
+      updateMappingWarning();
     });
     citySearch.addEventListener("input", applyCityFilter);
     citySearch.addEventListener("focus", () => {
@@ -6854,6 +7047,11 @@
         pendingAction = null;
         return;
       }
+      if (pendingAction?.action === "edit-status") {
+        pendingAction = null;
+        saveCategory(true);
+        return;
+      }
       if (pendingAction?.action === "delete") {
         appendOperationLog("删除", rowLogObject(pendingAction.row), `删除${mode === "front" ? "展示" : "后台"}类目`);
         deleteCategoryRow(pendingAction.row);
@@ -6924,7 +7122,7 @@
       if (event.target === sortMask) sortMask.classList.remove("show");
     });
     productSortMask.addEventListener("click", event => {
-      if (event.target === productSortMask) productSortMask.classList.remove("show");
+      if (event.target === productSortMask) closeProductEditor();
     });
     document.querySelector("#closeExport").addEventListener("click", () => exportMask.classList.remove("show"));
     document.querySelector("#cancelExport").addEventListener("click", () => exportMask.classList.remove("show"));
