@@ -478,6 +478,13 @@
       background: var(--blue);
     }
 
+    .category-rule {
+      margin: 10px 20px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 20px;
+    }
+
     .result-tools {
       display: flex;
       align-items: center;
@@ -1915,6 +1922,7 @@
             <button class="btn primary" id="openCreate" type="button">新增一级类目</button>
           </div>
         </div>
+        <p class="category-rule front-only hidden">一级类目满足展示条件时，即使当前城市没有有效二级入口，仍展示一级 Tab 和商品列表。隐藏二级入口不影响一级类目的商品范围和排序。</p>
         <div class="table-wrap">
           <table id="frontTable" class="hidden">
             <colgroup>
