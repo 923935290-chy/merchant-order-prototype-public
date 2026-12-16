@@ -403,6 +403,9 @@
     }
 
     .quick-strip {
+      flex-wrap: wrap;
+      max-height: 112px;
+      overflow: auto;
       display: flex;
       align-items: center;
       gap: 8px;
@@ -418,7 +421,10 @@
     }
 
     .quick-chip {
-      height: 26px;
+      min-height: 26px;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+      text-align: left;
       display: inline-flex;
       align-items: center;
       padding: 0 9px;
@@ -427,7 +433,7 @@
       background: var(--panel);
       color: var(--muted);
       font-size: 12px;
-      white-space: nowrap;
+      white-space: normal;
     }
 
     .quick-chip.active {
@@ -945,7 +951,13 @@
     function readCategorySnapshot() {
       try {
         const stored = JSON.parse(localStorage.getItem(backendCategoryStorageKey) || "null");
-        if (Array.isArray(stored) && stored.length) return stored;
+        if (Array.isArray(stored)) {
+          if (new Set(stored.map(item => item.id)).size !== stored.length) {
+            showCategoryError("类目数据异常，请刷新运营后台");
+            return [];
+          }
+          return stored;
+        }
       } catch (error) {
         // 受限环境下使用与当前类目原型同步的内置快照。
       }
@@ -1033,7 +1045,7 @@
     function categoryPathById(categoryId) {
       const rows = [];
       let current = nodeById(categoryId);
-      while (current) {
+      while (current && rows.length < 3) {
         rows.unshift(current.name);
         current = current.parentId ? nodeById(current.parentId) : null;
       }
@@ -1161,8 +1173,8 @@
           renderCascade();
         }));
       });
-      if (!third.length) {
-        level3.innerHTML = '<div class="empty-state">暂无可用三级类目</div>';
+      if (!third.some(item => item.effective)) {
+        level3.insertAdjacentHTML("afterbegin", '<div class="empty-state">暂无可用三级类目</div>');
       }
       updateChoice();
     }
@@ -1207,13 +1219,13 @@
         rows.push({
           path: [a.name], ai, bi: null, ci: null, item: a, leaf: false,
           disabled: true,
-          reason: "一级后台类目仅用于定位，不可绑定商品"
+          reason: a.reason || "一级后台类目仅用于定位，不可绑定商品"
         });
         (a.children || []).forEach((b, bi) => {
           rows.push({
             path: [a.name, b.name], ai, bi, ci: null, item: b, leaf: false,
             disabled: true,
-            reason: "二级后台类目仅用于定位，不可绑定商品"
+            reason: b.reason || "二级后台类目仅用于定位，不可绑定商品"
           });
           (b.children || []).forEach((c, ci) => {
             rows.push({
@@ -1260,6 +1272,7 @@
           <span class="tag ${row.leaf && row.disabled ? "bad" : ""}">${!row.leaf ? "不可选" : row.disabled ? "禁用" : ""}</span>
         `;
         div.addEventListener("click", () => {
+          if (!row.item.effective) return;
           if (!row.leaf) {
             state.l1 = row.ai;
             const secondRows = data[state.l1]?.children || [];
@@ -1299,13 +1312,13 @@
         ? rows.map(item => {
           const reason = item.effective ? "" : (item.reason || "当前后台类目已禁用");
           const path = categoryPathById(item.id).join(" / ");
-          return `<button class="quick-chip" type="button" data-category-id="${escapeHtml(item.id)}" title="${escapeHtml(path + (reason ? `；${reason}` : ""))}"${item.effective ? "" : " disabled"}>${escapeHtml(item.name)}${reason ? `（${escapeHtml(reason)}）` : ""}</button>`;
+          return `<button class="quick-chip" type="button" data-category-id="${escapeHtml(item.id)}" title="${escapeHtml(path + (reason ? `；${reason}` : ""))}"${item.effective ? "" : " disabled"}>${escapeHtml(reason ? path : item.name)}${reason ? `（${escapeHtml(reason)}）` : ""}</button>`;
         }).join("")
         : '<span class="recent-label">暂无最近使用类目</span>');
     }
 
     function saveRecentCategory(categoryId) {
-      const ids = [categoryId, ...readRecentCategoryIds().filter(id => id !== categoryId)].slice(0, 3);
+      const ids = [categoryId, ...readRecentCategoryIds().filter(id => id !== categoryId && treeNodeById(id)?.level === 3)].slice(0, 3);
       try {
         localStorage.setItem(recentCategoryStorageKey, JSON.stringify(ids));
       } catch (error) {
@@ -1318,19 +1331,15 @@
       if (!state.selectedId) return;
       const leaf = treeNodeById(state.selectedId);
       const position = treePositionById(state.selectedId);
-      if (leaf && leaf.level !== 3) {
+      if (!leaf || leaf.level !== 3 || !leaf.effective || !position) {
         state.selectedId = "";
         state.selected = [];
-        showCategoryError("所选后台类目不是三级类目，请重新选择商品类目");
-        return;
-      }
-      if (!leaf || !leaf.effective || !position) {
-        state.selectedId = "";
-        state.selected = [];
-        showCategoryError("原选择后台类目已被禁用或删除，请重新选择商品类目");
+        updateChoice();
+        showCategoryError("所选后台类目已不可用，请重新选择商品类目");
         return;
       }
       setSelectedLevelThree(leaf, position);
+      updateChoice();
     }
 
     function setCategoryOpen(open) {
@@ -1412,6 +1421,10 @@
     });
 
     window.addEventListener("storage", event => {
+      if (event.key === recentCategoryStorageKey) {
+        renderRecentCategories();
+        return;
+      }
       if (event.key !== backendCategoryStorageKey) return;
       reloadCategoryData();
       reconcileSelectedCategory();
